@@ -2,6 +2,9 @@
 GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
 GOOGLE_CLIENT_SECRET=your-client-secret
 SESSION_SECRET=a-long-random-string
+# Development only: show a "sign in with any email" form on localhost, no Google needed.
+DEV_LOGIN=true
+# Use SMTP_HOST=console to print emails in the terminal instead of sending them.
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=465
 SMTP_USER=you@gmail.com

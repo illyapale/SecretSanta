@@ -1,7 +1,7 @@
 import { draw, DrawError } from "./draw.js";
-import { getSession, startLogin, finishLogin, logout } from "./auth.js";
-import { createTransport, assignmentEmail } from "./mailer.js";
-import { loginPage, dashboardPage, eventPage } from "./views.js";
+import { getSession, startLogin, finishLogin, logout, devLogin, devLoginEnabled } from "./auth.js";
+import { createTransport, assignmentEmail, wishlistInviteEmail } from "./mailer.js";
+import { loginPage, dashboardPage, eventPage, wishlistPage, notFoundPage } from "./views.js";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -18,6 +18,10 @@ function redirect(path, flash) {
 }
 
 const newId = () => crypto.randomUUID();
+const newToken = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+const WISHLIST_MAX = 2000;
+const MAX_IMAGES = 5;
+const MAX_IMAGE_BYTES = 1_000_000;
 
 export default {
   async fetch(request, env) {
@@ -44,12 +48,18 @@ async function route(request, env) {
   if (pathname === "/auth/login") return startLogin(request, env);
   if (pathname === "/auth/callback") {
     const result = await finishLogin(request, env);
-    return result.response || html(loginPage(result.error), 400);
+    return result.response || html(loginPage(result.error, devLoginEnabled(request, env)), 400);
   }
-  if (pathname === "/logout" && method === "POST") return logout();
+  if (pathname === "/auth/dev" && method === "POST") return devLogin(request, env);
+  if (pathname === "/logout" && method === "POST") return logout(request);
+
+  const w = pathname.match(/^\/w\/([0-9a-f]{32})(\/.*)?$/);
+  if (w) return wishlistRoute(request, env, w[1], w[2] || "", url);
+  const img = pathname.match(/^\/img\/([0-9a-f]{32})$/);
+  if (img && method === "GET") return serveImage(env, img[1]);
 
   const user = await getSession(request, env);
-  if (!user) return html(loginPage(url.searchParams.get("err")));
+  if (!user) return html(loginPage(url.searchParams.get("err"), devLoginEnabled(request, env)));
 
   if (pathname === "/" && method === "GET") {
     const { results } = await env.DB.prepare(
@@ -89,7 +99,13 @@ async function eventRoutes(request, env, user, event, sub, url) {
 
   if (sub === "" && method === "GET") {
     const [{ results: participants }, { results: pairs }] = await Promise.all([
-      db.prepare("SELECT * FROM participants WHERE event_id = ? ORDER BY created_at, name").bind(event.id).all(),
+      db
+        .prepare(
+          `SELECT p.*, (SELECT COUNT(*) FROM wishlist_images i WHERE i.participant_id = p.id) AS image_count
+           FROM participants p WHERE p.event_id = ? ORDER BY p.created_at, p.name`,
+        )
+        .bind(event.id)
+        .all(),
       db.prepare("SELECT a_id, b_id FROM pairs WHERE event_id = ?").bind(event.id).all(),
     ]);
     return html(eventPage(user, event, participants, pairs, url));
@@ -121,8 +137,8 @@ async function eventRoutes(request, env, user, event, sub, url) {
       const exists = await db.prepare("SELECT 1 FROM participants WHERE event_id = ? AND email = ?").bind(event.id, email).first();
       if (exists) return redirect(base, { err: `${email} is already in this event.` });
       await db
-        .prepare("INSERT INTO participants (id, event_id, name, email, gender) VALUES (?, ?, ?, ?, ?)")
-        .bind(newId(), event.id, name, email, gender)
+        .prepare("INSERT INTO participants (id, event_id, name, email, gender, token) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(newId(), event.id, name, email, gender, newToken())
         .run();
       return redirect(base, { ok: `${name} added.` });
     }
@@ -154,11 +170,33 @@ async function eventRoutes(request, env, user, event, sub, url) {
     }
 
     case "/draw":
-      return runDraw(env, event, base);
+      return runDraw(env, event, base, url.origin);
+
+    case "/invite-wishlists": {
+      const { results: people } = await db.prepare("SELECT * FROM participants WHERE event_id = ?").bind(event.id).all();
+      if (!people.length) return redirect(base, { err: "Add participants first." });
+      const transport = createTransport(env);
+      const from = env.MAIL_FROM || env.SMTP_USER;
+      let sent = 0;
+      try {
+        for (const p of people) {
+          try {
+            await transport.sendMail(wishlistInviteEmail(event, p, `${url.origin}/w/${p.token}`, from));
+            sent++;
+          } catch (err) {
+            console.error("invite failed", p.email, err);
+          }
+        }
+      } finally {
+        transport.close();
+      }
+      const failed = people.length - sent;
+      return redirect(base, failed ? { err: `${sent} invite(s) sent, ${failed} failed. Check your SMTP settings.` } : { ok: `Wishlist invites sent to ${sent} people.` });
+    }
 
     case "/resend-failed": {
       if (!event.drawn_at) return redirect(base);
-      const { sent, failed } = await sendEmails(env, event, "AND notified_at IS NULL");
+      const { sent, failed } = await sendEmails(env, event, url.origin, "AND notified_at IS NULL");
       return redirect(base, failed ? { err: `${sent} sent, ${failed} failed. Check your SMTP settings and retry.` } : { ok: `${sent} email(s) sent.` });
     }
 
@@ -173,6 +211,7 @@ async function eventRoutes(request, env, user, event, sub, url) {
     case "/delete": {
       await db.batch([
         db.prepare("DELETE FROM pairs WHERE event_id = ?").bind(event.id),
+        db.prepare("DELETE FROM wishlist_images WHERE event_id = ?").bind(event.id),
         db.prepare("DELETE FROM participants WHERE event_id = ?").bind(event.id),
         db.prepare("DELETE FROM events WHERE id = ?").bind(event.id),
       ]);
@@ -187,19 +226,20 @@ async function eventRoutes(request, env, user, event, sub, url) {
       if (event.drawn_at) return drawnGuard();
       await db.batch([
         db.prepare("DELETE FROM pairs WHERE event_id = ?1 AND (a_id = ?2 OR b_id = ?2)").bind(event.id, pid),
+        db.prepare("DELETE FROM wishlist_images WHERE event_id = ? AND participant_id = ?").bind(event.id, pid),
         db.prepare("DELETE FROM participants WHERE event_id = ? AND id = ?").bind(event.id, pid),
       ]);
       return redirect(base, { ok: "Participant removed." });
     }
     if (!event.drawn_at) return redirect(base);
-    const { sent } = await sendEmails(env, event, "AND id = ?", [pid]);
+    const { sent } = await sendEmails(env, event, url.origin, "AND id = ?", [pid]);
     return redirect(base, sent ? { ok: "Email sent again." } : { err: "Could not send that email. Check your SMTP settings." });
   }
 
   return html("<h1>Not found</h1>", 404);
 }
 
-async function runDraw(env, event, base) {
+async function runDraw(env, event, base, origin) {
   if (event.drawn_at) return redirect(base, { err: "Names are already drawn." });
   const db = env.DB;
   const [{ results: participants }, { results: pairs }] = await Promise.all([
@@ -231,7 +271,7 @@ async function runDraw(env, event, base) {
     ),
   );
 
-  const { sent, failed } = await sendEmails(env, event);
+  const { sent, failed } = await sendEmails(env, event, origin);
   return redirect(
     base,
     failed
@@ -240,14 +280,16 @@ async function runDraw(env, event, base) {
   );
 }
 
-async function sendEmails(env, event, extraWhere = "", extraBinds = []) {
+async function sendEmails(env, event, origin, extraWhere = "", extraBinds = []) {
   const db = env.DB;
   const { results: givers } = await db
     .prepare(`SELECT * FROM participants WHERE event_id = ? AND assigned_to IS NOT NULL ${extraWhere}`)
     .bind(event.id, ...extraBinds)
     .all();
-  const { results: all } = await db.prepare("SELECT id, name FROM participants WHERE event_id = ?").bind(event.id).all();
-  const names = new Map(all.map((p) => [p.id, p]));
+  const { results: all } = await db.prepare("SELECT id, name, wishlist FROM participants WHERE event_id = ?").bind(event.id).all();
+  const { results: imgs } = await db.prepare("SELECT id, participant_id FROM wishlist_images WHERE event_id = ? ORDER BY created_at").bind(event.id).all();
+  const names = new Map(all.map((p) => [p.id, { ...p, images: [] }]));
+  for (const i of imgs) names.get(i.participant_id)?.images.push(`${origin}/img/${i.id}`);
 
   const transport = createTransport(env);
   const from = env.MAIL_FROM || env.SMTP_USER;
@@ -256,7 +298,7 @@ async function sendEmails(env, event, extraWhere = "", extraBinds = []) {
   try {
     for (const giver of givers) {
       try {
-        await transport.sendMail(assignmentEmail(event, giver, names.get(giver.assigned_to), from));
+        await transport.sendMail(assignmentEmail(event, giver, names.get(giver.assigned_to), `${origin}/w/${giver.token}`, from));
         await db.prepare("UPDATE participants SET notified_at = datetime('now'), notify_error = NULL WHERE id = ?").bind(giver.id).run();
         sent++;
       } catch (err) {
@@ -279,4 +321,84 @@ function str(form, key, max) {
   if (typeof v !== "string") return null;
   const t = v.trim().slice(0, max);
   return t || null;
+}
+
+// Private page for a participant, opened from the link in their email. No login:
+// the unguessable token in the URL is the key.
+async function wishlistRoute(request, env, token, sub, url) {
+  const db = env.DB;
+  const me = await db.prepare("SELECT * FROM participants WHERE token = ?").bind(token).first();
+  if (!me) return html(notFoundPage("This link is not valid anymore. Ask the organizer to send it again."), 404);
+  const event = await db.prepare("SELECT * FROM events WHERE id = ?").bind(me.event_id).first();
+  const self = `/w/${token}`;
+  const isForm = /form/.test(request.headers.get("Content-Type") || "");
+
+  if (request.method === "POST" && sub === "") {
+    const form = isForm ? await request.formData() : new FormData();
+    await db.prepare("UPDATE participants SET wishlist = ? WHERE id = ?").bind(str(form, "wishlist", WISHLIST_MAX), me.id).run();
+    return redirect(self, { ok: "Your wishlist is saved. 🎁" });
+  }
+
+  if (request.method === "POST" && sub === "/images") {
+    const form = isForm ? await request.formData() : new FormData();
+    const files = form.getAll("images").filter((f) => typeof f === "object" && f.size > 0);
+    const { count } = await db.prepare("SELECT COUNT(*) AS count FROM wishlist_images WHERE participant_id = ?").bind(me.id).first();
+    if (!files.length) return redirect(self, { err: "Choose at least one photo." });
+    if (count + files.length > MAX_IMAGES) return redirect(self, { err: `You can add up to ${MAX_IMAGES} photos.` });
+    const inserts = [];
+    for (const file of files) {
+      if (file.size > MAX_IMAGE_BYTES) return redirect(self, { err: "That photo is too large (max 1 MB)." });
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const mime = imageType(bytes);
+      if (!mime) return redirect(self, { err: "Only JPEG, PNG, WebP or GIF photos are allowed." });
+      inserts.push(
+        db
+          .prepare("INSERT INTO wishlist_images (id, event_id, participant_id, mime, data) VALUES (?, ?, ?, ?, ?)")
+          .bind(newToken(), me.event_id, me.id, mime, bytes),
+      );
+    }
+    await db.batch(inserts);
+    return redirect(self, { ok: files.length === 1 ? "Photo added. 📸" : `${files.length} photos added. 📸` });
+  }
+
+  const del = sub.match(/^\/images\/([0-9a-f]{32})\/delete$/);
+  if (request.method === "POST" && del) {
+    await db.prepare("DELETE FROM wishlist_images WHERE id = ? AND participant_id = ?").bind(del[1], me.id).run();
+    return redirect(self, { ok: "Photo removed." });
+  }
+
+  if (sub !== "") return html(notFoundPage("Page not found."), 404);
+
+  const imageIds = async (pid) =>
+    (await db.prepare("SELECT id FROM wishlist_images WHERE participant_id = ? ORDER BY created_at").bind(pid).all()).results.map((r) => r.id);
+  me.images = await imageIds(me.id);
+  let recipient = null;
+  if (event.drawn_at && me.assigned_to) {
+    recipient = await db.prepare("SELECT id, name, wishlist FROM participants WHERE id = ?").bind(me.assigned_to).first();
+    recipient.images = await imageIds(recipient.id);
+  }
+  return html(wishlistPage(event, me, recipient, url, { maxImages: MAX_IMAGES }));
+}
+
+// Image ids are unguessable, so only people with a link to a page that shows them can load them.
+async function serveImage(env, id) {
+  const row = await env.DB.prepare("SELECT mime, data FROM wishlist_images WHERE id = ?").bind(id).first();
+  if (!row) return new Response("Not found", { status: 404 });
+  return new Response(new Uint8Array(row.data), {
+    headers: {
+      "Content-Type": row.mime,
+      "Cache-Control": "private, max-age=86400",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'",
+    },
+  });
+}
+
+/** Detects the image type from its first bytes; returns null for anything else. */
+function imageType(b) {
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return "image/png";
+  if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return "image/gif";
+  if (String.fromCharCode(...b.slice(0, 4)) === "RIFF" && String.fromCharCode(...b.slice(8, 12)) === "WEBP") return "image/webp";
+  return null;
 }

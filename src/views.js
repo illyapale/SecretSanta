@@ -10,6 +10,14 @@ export function escapeHtml(value) {
 }
 const e = escapeHtml;
 
+/** Escapes text and turns http(s) links into clickable links. */
+export function linkify(text) {
+  return escapeHtml(text).replace(
+    /https?:\/\/[^\s<]+[^\s<.,;:!?)"'\]]/g,
+    (url) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`,
+  );
+}
+
 const STYLE = `
 :root{
   --night:#0b1a33;--night2:#13284d;--red:#c62828;--red-dark:#8e1b1b;--green:#1b6b3a;--green-dark:#124d29;
@@ -76,6 +84,14 @@ ul.events li{padding:12px 4px;border-bottom:1px dashed var(--border);display:fle
 ul.events a{color:var(--red-dark);font-weight:700;text-decoration:none}
 ul.events a::before{content:"🎄 "}
 form.inline{display:inline}
+summary{cursor:pointer}
+.wish{white-space:pre-wrap;background:#f3f6fb;border-left:4px solid var(--gold);border-radius:10px;padding:12px 14px}
+.wish a{color:var(--red-dark)}
+.gallery{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
+.gallery figure{margin:0;position:relative}
+.gallery img{width:140px;height:140px;object-fit:cover;border-radius:12px;border:3px solid #fff;box-shadow:0 3px 10px #0003;display:block}
+.gallery form{position:absolute;top:6px;right:6px}
+.gallery form button{padding:2px 9px;border-radius:999px;font-size:.8rem;box-shadow:none}
 .hero{text-align:center;padding:48px 24px}
 .hero .tree{font-size:4rem;line-height:1;filter:drop-shadow(0 4px 12px #f4c95d66)}
 .hero h1{font-size:3rem;margin:12px 0 4px}
@@ -92,7 +108,7 @@ const garland = () =>
   ).join("")}</div>`;
 
 function layout(title, body, user) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="same-origin">
 <title>${e(title)}</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎄</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -113,7 +129,7 @@ function flash(url) {
   return (ok ? `<div class="flash ok">${e(ok)}</div>` : "") + (err ? `<div class="flash err">${e(err)}</div>` : "");
 }
 
-export function loginPage(error) {
+export function loginPage(error, devLogin = false) {
   return layout(
     "Secret Santa",
     `<div class="card hero">
@@ -123,6 +139,14 @@ export function loginPage(error) {
   <p class="muted">Add your friends, draw names, and everyone gets a festive email with who they're buying a gift for.</p>
   ${error ? `<div class="flash err">${e(error)}</div>` : ""}
   <a class="btn google" href="/auth/login"><svg width="18" height="18" viewBox="0 0 48 48" style="vertical-align:-3px;margin-right:8px"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Sign in with Google</a>
+  ${
+    devLogin
+      ? `<form method="post" action="/auth/dev" style="margin:28px auto 0;max-width:380px;padding-top:20px;border-top:1px dashed var(--border)">
+  <p class="muted" style="margin-top:0">🛠️ Development login (localhost only)</p>
+  <div class="row"><div><input name="email" type="email" required placeholder="any@email.com" value="dev@example.com"></div><div style="flex:0"><button class="secondary">Sign in</button></div></div>
+</form>`
+      : ""
+  }
 </div>`,
   );
 }
@@ -214,6 +238,23 @@ ${
 }
 ${addForm}</div>`;
 
+  const withWishlist = participants.filter((p) => p.wishlist || p.image_count).length;
+  const wishlists = participants.length
+    ? `<div class="card"><h2>📝 Wishlists (${withWishlist} of ${participants.length})</h2>
+<p class="muted">Each Santa gets their recipient's wishlist in the email, plus a private link that always shows the latest version. Friends write their own through that link. You only see who has written one, not what's in it.</p>
+<form method="post" action="${base}/invite-wishlists" onsubmit="return confirm('Email all ${participants.length} participants a private link to write their wishlist?')" style="margin-bottom:12px"><button class="secondary">✉️ Invite everyone to write a wishlist</button></form>
+<table>${participants
+        .map(
+          (p) =>
+            `<tr><td>${e(p.name)}</td><td style="text-align:right">${
+              p.wishlist || p.image_count
+                ? `<span class="badge ok">Written${p.image_count ? ` · ${p.image_count} 📸` : ""}</span>`
+                : '<span class="badge">Not yet</span>'
+            }</td></tr>`,
+        )
+        .join("")}</table></div>`
+    : "";
+
   const single = participants.filter((p) => !partnerOf.has(p.id));
   const options = single.map((p) => `<option value="${e(p.id)}">${e(p.name)}</option>`).join("");
   const couples = drawn
@@ -254,7 +295,88 @@ ${
 
   return layout(
     event.name,
-    `${flash(url)}<p><a class="back" href="/">← All events</a></p><h1 class="page-title">${e(event.name)}</h1>${people}${couples}${settings}${drawCard}${danger}`,
+    `${flash(url)}<p><a class="back" href="/">← All events</a></p><h1 class="page-title">${e(event.name)}</h1>${people}${wishlists}${couples}${settings}${drawCard}${danger}`,
     user,
+  );
+}
+
+export function notFoundPage(message) {
+  return layout("Not found", `<div class="card hero"><div class="tree">🎄</div><p>${e(message)}</p></div>`);
+}
+
+const gallery = (ids, deleteBase) =>
+  ids.length
+    ? `<div class="gallery">${ids
+        .map(
+          (id) => `<figure><a href="/img/${e(id)}" target="_blank" rel="noopener noreferrer"><img src="/img/${e(id)}" alt="Wishlist photo" loading="lazy"></a>${
+            deleteBase
+              ? `<form method="post" action="${deleteBase}/${e(id)}/delete"><button class="danger" title="Remove photo">✕</button></form>`
+              : ""
+          }</figure>`,
+        )
+        .join("")}</div>`
+    : "";
+
+// Shrinks photos in the browser (max 1280px, JPEG) so uploads stay small, then posts them.
+const UPLOAD_SCRIPT = `<script>
+document.getElementById("upload").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const form = ev.target, input = form.querySelector("input[type=file]"), btn = form.querySelector("button");
+  if (!input.files.length) return;
+  btn.disabled = true; btn.textContent = "Uploading...";
+  const data = new FormData();
+  for (const file of input.files) {
+    try {
+      const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+      const scale = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+      c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+      const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.82));
+      data.append("images", blob, "photo.jpg");
+    } catch { data.append("images", file); }
+  }
+  const res = await fetch(form.action, { method: "POST", body: data });
+  location.href = res.url;
+});
+</script>`;
+
+export function wishlistPage(event, me, recipient, url, { maxImages }) {
+  const self = `/w/${e(me.token)}`;
+  const santa = recipient
+    ? `<div class="card"><h2>🎁 You're the Secret Santa for ${e(recipient.name)}</h2>
+${
+  recipient.wishlist
+    ? `<p class="muted">${e(recipient.name)}'s wishlist:</p><div class="wish">${linkify(recipient.wishlist)}</div>`
+    : recipient.images.length
+      ? ""
+      : `<p class="muted">${e(recipient.name)} hasn't written a wishlist yet. Check back later.</p>`
+}
+${gallery(recipient.images)}
+${event.budget ? `<p><b>Budget:</b> ${e(event.budget)}</p>` : ""}
+${event.exchange_date ? `<p><b>Gift exchange:</b> ${e(event.exchange_date)}</p>` : ""}
+</div>`
+    : `<div class="card"><h2>🎲 Names aren't drawn yet</h2><p class="muted">You'll get an email when the organizer draws names. Meanwhile, write your wishlist below.</p></div>`;
+
+  return layout(
+    `${event.name} · Secret Santa`,
+    `${flash(url)}<h1 class="page-title">Hi ${e(me.name)}! 🎄</h1>
+<p style="color:#cfd9ea;margin-top:-8px">${e(event.name)}</p>
+${santa}
+<div class="card"><h2>📝 My wishlist</h2>
+<p class="muted">Your Secret Santa will see this. Ideas, sizes, links, or things you'd rather not get. You can change it any time.</p>
+<form method="post" action="${self}">
+<textarea name="wishlist" maxlength="2000" style="min-height:140px" placeholder="For example: a warm scarf (blue or grey), a book by Haruki Murakami, https://...">${e(me.wishlist)}</textarea>
+<p><button>Save my wishlist</button></p></form>
+<h2 style="margin-top:22px">📸 Photos (${me.images.length} of ${maxImages})</h2>
+<p class="muted">Add pictures of things you'd like, for example a screenshot from a shop.</p>
+${gallery(me.images, `${self}/images`)}
+${
+  me.images.length < maxImages
+    ? `<form id="upload" method="post" action="${self}/images" enctype="multipart/form-data" style="margin-top:14px">
+<div class="row"><div><input type="file" name="images" accept="image/*" multiple required></div><div style="flex:0"><button class="secondary">Add photos</button></div></div></form>${UPLOAD_SCRIPT}`
+    : ""
+}</div>
+<p style="color:#8fa3c4;text-align:center;font-size:.85rem">🔒 This page is private to you. Don't share the link.</p>`,
   );
 }

@@ -11,6 +11,7 @@ It runs entirely on Cloudflare's free tier: one **Worker** serves the pages, **D
 - **Couples:** mark two people as a couple and they will never draw each other.
 - **Gender matching (optional):** males give to males and females give to females.
 - Clear errors when a draw is impossible, for example "only one male participant", "gender is missing for Carol", or "Alice has nobody they are allowed to give a gift to".
+- **Wishlists:** each friend gets a private link (no login needed) to write a wishlist. Their Secret Santa sees it in the assignment email and on their own private page, which always shows the latest version. Friends can also add up to 5 photos, which are shrunk in the browser and stored in D1. The organizer only sees who has written one.
 - Per-person email status, resend to one person, retry failed emails, reset the draw.
 
 ## How Nodemailer runs on Cloudflare
@@ -40,7 +41,7 @@ npx wrangler login
 npx wrangler d1 create secret-santa
 ```
 
-Copy the `database_id` it prints into `wrangler.toml`, then create the tables:
+Copy the `database_id` it prints into `wrangler.toml`, then create the tables (or paste each file from `migrations/` into the D1 Console in the dashboard, in order):
 
 ```bash
 npm run db:migrate:remote
@@ -87,6 +88,10 @@ npm run deploy
 
 Open the URL it prints, sign in with Google, and create your first event.
 
+### Updating an existing deployment
+
+When a new file appears in `migrations/`, apply it before (or right after) pushing the code: run `npm run db:migrate:remote`, or paste the file's SQL into the D1 **Console** in the Cloudflare dashboard. For example, wishlists need `migrations/0002_wishlists.sql`, and wishlist photos need `migrations/0003_wishlist_images.sql`.
+
 ## Local development
 
 ```bash
@@ -94,6 +99,11 @@ cp .dev.vars.example .dev.vars   # fill in your values
 npm run db:migrate:local
 npm run dev                      # http://localhost:8787
 ```
+
+You don't need Google or Gmail to work locally:
+
+- `DEV_LOGIN=true` in `.dev.vars` adds a "sign in with any email" form to the login page. It only works on `localhost`, and only when that variable is set, so never add it in Cloudflare.
+- `SMTP_HOST=console` prints every email in the terminal instead of sending it. The private wishlist links are in the printed emails.
 
 Run the draw tests:
 

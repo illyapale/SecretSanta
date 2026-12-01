@@ -52,8 +52,10 @@ export function getCookie(request, name) {
   return null;
 }
 
-function cookie(name, value, maxAge) {
-  return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+function cookie(request, name, value, maxAge) {
+  // Secure everywhere except plain http://localhost during development (Safari drops Secure cookies there).
+  const secure = new URL(request.url).protocol === "https:" ? " Secure;" : "";
+  return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly;${secure} SameSite=Lax; Max-Age=${maxAge}`;
 }
 
 /** Returns {email, name} for the signed-in user, or null. */
@@ -86,7 +88,7 @@ export async function startLogin(request, env) {
   url.searchParams.set("prompt", "select_account");
   return new Response(null, {
     status: 302,
-    headers: { Location: url.toString(), "Set-Cookie": cookie(STATE_COOKIE, state, 600) },
+    headers: { Location: url.toString(), "Set-Cookie": cookie(request, STATE_COOKIE, state, 600) },
   });
 }
 
@@ -128,17 +130,40 @@ export async function finishLogin(request, env) {
     return { error: `${email} is not allowed to organize draws on this site.` };
   }
 
-  const payload = { email, name: user.name || email, exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS };
-  const value = await sign(b64url(enc.encode(JSON.stringify(payload))), env.SESSION_SECRET);
-  const headers = new Headers({ Location: "/" });
-  headers.append("Set-Cookie", cookie(SESSION_COOKIE, value, SESSION_TTL_SECONDS));
-  headers.append("Set-Cookie", cookie(STATE_COOKIE, "", 0));
-  return { response: new Response(null, { status: 302, headers }) };
+  return { response: await sessionResponse(request, env, email, user.name || email) };
 }
 
-export function logout() {
+async function sessionResponse(request, env, email, name) {
+  const payload = { email, name, exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS };
+  const value = await sign(b64url(enc.encode(JSON.stringify(payload))), env.SESSION_SECRET);
+  const headers = new Headers({ Location: "/" });
+  headers.append("Set-Cookie", cookie(request, SESSION_COOKIE, value, SESSION_TTL_SECONDS));
+  headers.append("Set-Cookie", cookie(request, STATE_COOKIE, "", 0));
+  return new Response(null, { status: 302, headers });
+}
+
+/**
+ * Development login without Google. Only works when DEV_LOGIN=true (set it in .dev.vars,
+ * never in Cloudflare) AND the app is opened on localhost, so it can't be used in production.
+ */
+export function devLoginEnabled(request, env) {
+  const host = new URL(request.url).hostname;
+  return env.DEV_LOGIN === "true" && (host === "localhost" || host === "127.0.0.1");
+}
+
+export async function devLogin(request, env) {
+  if (!devLoginEnabled(request, env)) return new Response("Not found", { status: 404 });
+  const form = await request.formData();
+  const email = String(form.get("email") || "").trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+$/.test(email)) {
+    return new Response(null, { status: 303, headers: { Location: "/?err=Enter+an+email+address." } });
+  }
+  return sessionResponse(request, env, email, email);
+}
+
+export function logout(request) {
   return new Response(null, {
     status: 302,
-    headers: { Location: "/", "Set-Cookie": cookie(SESSION_COOKIE, "", 0) },
+    headers: { Location: "/", "Set-Cookie": cookie(request, SESSION_COOKIE, "", 0) },
   });
 }
