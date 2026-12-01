@@ -54,8 +54,13 @@ export function assignmentEmail(event, giver, receiver, link, from) {
   ];
   if (event.budget) lines.push(`Budget: ${event.budget}`);
   if (event.exchange_date) lines.push(`Gift exchange: ${event.exchange_date}`);
-  lines.push("", receiver.wishlist ? `${receiver.name}'s wishlist:\n${receiver.wishlist}` : `${receiver.name} hasn't written a wishlist yet.`);
-  for (const src of receiver.images || []) lines.push(`Photo: ${src}`);
+  const items = receiver.items || [];
+  if (items.length) {
+    lines.push("", `${receiver.name}'s wishlist:`);
+    for (const i of items) lines.push(`- ${i.description || "(photo)"}${i.url ? ` ${i.url}` : ""}${i.image ? ` [photo: ${i.image}]` : ""}`);
+  }
+  if (receiver.wishlist) lines.push("", `Notes from ${receiver.name}:`, receiver.wishlist);
+  if (!items.length && !receiver.wishlist) lines.push("", `${receiver.name} hasn't added anything to their wishlist yet.`);
   if (event.message) lines.push("", event.message);
   lines.push(
     "",
@@ -66,21 +71,34 @@ export function assignmentEmail(event, giver, receiver, link, from) {
 
   const row = (label, value) =>
     value ? `<p style="margin:6px 0;color:#1d2433"><b>${label}:</b> ${escapeHtml(value)}</p>` : "";
-  const photos = (receiver.images || []).length
-    ? `<div style="margin:10px 0 16px">${receiver.images
-        .map(
-          (src) =>
-            `<a href="${escapeHtml(src)}"><img src="${escapeHtml(src)}" width="130" height="130" alt="Wishlist photo" style="width:130px;height:130px;object-fit:cover;border-radius:10px;margin:0 6px 6px 0;border:1px solid #dfe6f1"></a>`,
-        )
-        .join("")}</div>`
-    : "";
-  const wishlist = receiver.wishlist
-    ? `<div style="background:#f3f6fb;border-left:4px solid #f4c95d;border-radius:10px;padding:12px 14px;margin:16px 0">
-        <div style="font-weight:800;margin-bottom:6px">📝 ${escapeHtml(receiver.name)}'s wishlist</div>
-        <div style="white-space:pre-wrap">${linkify(receiver.wishlist)}</div></div>`
-    : photos
-      ? `<div style="font-weight:800;margin:16px 0 6px">📸 ${escapeHtml(receiver.name)}'s wishlist</div>`
-      : `<p style="color:#5d6b82">📝 ${escapeHtml(receiver.name)} hasn't written a wishlist yet. Check your page later, it always shows the latest one.</p>`;
+  // One card per item: big photo, description and a "View product" button.
+  const itemRows = items
+    .map((i) => {
+      const host = i.url ? new URL(i.url).hostname.replace(/^www\./, "") : "";
+      const photo = i.image
+        ? `<a href="${escapeHtml(i.image)}"><img src="${escapeHtml(i.image)}" width="400" alt="" style="width:100%;max-width:400px;max-height:260px;object-fit:cover;display:block;border-radius:12px 12px 0 0"></a>`
+        : "";
+      return `<div style="border:1px solid #dfe6f1;border-radius:12px;margin:12px 0;background:#ffffff;overflow:hidden">
+        ${photo}
+        <div style="padding:12px 14px">
+          ${i.description ? `<div style="font-weight:700;font-size:15px;white-space:pre-wrap">${i.image ? "" : "🎁 "}${escapeHtml(i.description)}</div>` : ""}
+          ${
+            i.url
+              ? `<a href="${escapeHtml(i.url)}" style="display:inline-block;margin-top:10px;background:#1b6b3a;color:#ffffff;font-weight:700;font-size:13px;text-decoration:none;padding:8px 14px;border-radius:999px">View on ${escapeHtml(host)} ↗</a>`
+              : ""
+          }
+        </div>
+      </div>`;
+    })
+    .join("");
+  const wishlist =
+    items.length || receiver.wishlist
+      ? `<div style="background:#f3f6fb;border-radius:14px;padding:14px;margin:16px 0">
+        <div style="font-weight:800;font-size:16px">📝 ${escapeHtml(receiver.name)}'s wishlist${items.length ? ` (${items.length} item${items.length === 1 ? "" : "s"})` : ""}</div>
+        ${itemRows}
+        ${receiver.wishlist ? `<div style="margin-top:8px;color:#5d6b82;font-size:13px">Notes:</div><div style="white-space:pre-wrap">${linkify(receiver.wishlist)}</div>` : ""}
+      </div>`
+      : `<p style="color:#5d6b82">📝 ${escapeHtml(receiver.name)} hasn't added anything to their wishlist yet. Check your page later, it always shows the latest version.</p>`;
   const html = shell(
     event,
     `<p>Hi ${escapeHtml(giver.name)},</p>
@@ -89,10 +107,9 @@ export function assignmentEmail(event, giver, receiver, link, from) {
       ${row("Budget", event.budget)}
       ${row("Gift exchange", event.exchange_date)}
       ${wishlist}
-      ${photos}
       ${event.message ? `<p style="white-space:pre-wrap;background:#fff8e6;border-radius:10px;padding:12px">${escapeHtml(event.message)}</p>` : ""}
       ${button(link, "Open my Secret Santa page")}
-      <p style="font-size:13px;color:#5d6b82;text-align:center">On your page you'll always see ${escapeHtml(receiver.name)}'s latest wishlist, and you can write your own. Don't share the link.</p>
+      <p style="font-size:13px;color:#5d6b82;text-align:center">On your page you'll always see ${escapeHtml(receiver.name)}'s latest wishlist, and you can fill in your own. Don't share the link.</p>
       <p style="margin-top:20px">Keep it secret, and Happy New Year! 🎅❄️</p>`,
   );
 
@@ -120,7 +137,7 @@ export function wishlistInviteEmail(event, participant, link, from) {
     event,
     `<p>Hi ${escapeHtml(participant.name)},</p>
       <p>You're in the Secret Santa <b>${escapeHtml(event.name)}</b>! 🎄</p>
-      <p>Tell your Secret Santa what you'd like to get. It can be ideas, sizes, links, or things you definitely don't want.</p>
+      <p>Tell your Secret Santa what you'd like to get. Add items with a description, a link to the product and a photo.</p>
       ${button(link, "📝 Write my wishlist")}
       <p style="font-size:13px;color:#5d6b82;text-align:center">Your Secret Santa will see it once the names are drawn. You can change it any time. Don't share this link, it's just for you.</p>`,
   );

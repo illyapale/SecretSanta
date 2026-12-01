@@ -11,7 +11,7 @@ It runs entirely on Cloudflare's free tier: one **Worker** serves the pages, **D
 - **Couples:** mark two people as a couple and they will never draw each other.
 - **Gender matching (optional):** males give to males and females give to females.
 - Clear errors when a draw is impossible, for example "only one male participant", "gender is missing for Carol", or "Alice has nobody they are allowed to give a gift to".
-- **Wishlists:** each friend gets a private link (no login needed) to write a wishlist. Their Secret Santa sees it in the assignment email and on their own private page, which always shows the latest version. Friends can also add up to 5 photos, which are shrunk in the browser and stored in D1. The organizer only sees who has written one.
+- **Wishlists:** each friend gets a private link (no login needed) where they add up to 10 items, each with a description, a link to the product and a photo, plus free-text notes (sizes, colours). Their Secret Santa sees the items as cards in the assignment email and on their own private page, which always shows the latest version. Photos are shrunk in the browser and stored in D1. The organizer only sees who has filled one in.
 - Per-person email status, resend to one person, retry failed emails, reset the draw.
 
 ## How Nodemailer runs on Cloudflare
@@ -90,7 +90,7 @@ Open the URL it prints, sign in with Google, and create your first event.
 
 ### Updating an existing deployment
 
-When a new file appears in `migrations/`, apply it before (or right after) pushing the code: run `npm run db:migrate:remote`, or paste the file's SQL into the D1 **Console** in the Cloudflare dashboard. For example, wishlists need `migrations/0002_wishlists.sql`, and wishlist photos need `migrations/0003_wishlist_images.sql`.
+When a new file appears in `migrations/`, apply it before (or right after) pushing the code: run `npm run db:migrate:remote`, or paste the file's SQL into the D1 **Console** in the Cloudflare dashboard. For example, wishlists need `migrations/0002_wishlists.sql`, wishlist photos need `migrations/0003_wishlist_images.sql`, and wishlist items need `migrations/0004_wishlist_items.sql`.
 
 ## Local development
 

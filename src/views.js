@@ -87,11 +87,22 @@ form.inline{display:inline}
 summary{cursor:pointer}
 .wish{white-space:pre-wrap;background:#f3f6fb;border-left:4px solid var(--gold);border-radius:10px;padding:12px 14px}
 .wish a{color:var(--red-dark)}
-.gallery{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
-.gallery figure{margin:0;position:relative}
-.gallery img{width:140px;height:140px;object-fit:cover;border-radius:12px;border:3px solid #fff;box-shadow:0 3px 10px #0003;display:block}
-.gallery form{position:absolute;top:6px;right:6px}
-.gallery form button{padding:2px 9px;border-radius:999px;font-size:.8rem;box-shadow:none}
+.items{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px;margin-top:12px}
+.item{background:#fff;border:1px solid var(--border);border-radius:14px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 3px 10px #0000000f}
+.item .photo{height:190px;overflow:hidden;background:#f3f6fb;display:flex;align-items:center;justify-content:center;font-size:2.6rem}
+.item .photo img{width:100%;height:100%;object-fit:cover;display:block}
+.item .body{padding:12px 14px;flex:1;display:flex;flex-direction:column;gap:10px}
+.item .desc{white-space:pre-wrap;margin:0;font-weight:600}
+.item .desc:empty{display:none}
+.item .link{align-self:flex-start;font-size:.85rem;font-weight:700;color:var(--red-dark);text-decoration:none;background:#fdecec;padding:5px 12px;border-radius:999px}
+.item .actions{display:flex;gap:8px;margin-top:auto}
+.item details{margin-top:4px}
+.item details form{margin-top:8px;display:flex;flex-direction:column;gap:8px}
+.dropzone{display:flex;align-items:center;justify-content:center;gap:10px;text-align:center;padding:16px;border:2px dashed #b9d7c3;border-radius:14px;background:#f3faf5;color:var(--green-dark);cursor:pointer;min-height:64px}
+.dropzone:hover{background:#e8f5ec}
+.dropzone input{display:none}
+.dropzone img{max-height:90px;border-radius:8px}
+form.busy{opacity:.5;pointer-events:none}
 .hero{text-align:center;padding:48px 24px}
 .hero .tree{font-size:4rem;line-height:1;filter:drop-shadow(0 4px 12px #f4c95d66)}
 .hero h1{font-size:3rem;margin:12px 0 4px}
@@ -238,7 +249,7 @@ ${
 }
 ${addForm}</div>`;
 
-  const withWishlist = participants.filter((p) => p.wishlist || p.image_count).length;
+  const withWishlist = participants.filter((p) => p.wishlist || p.item_count).length;
   const wishlists = participants.length
     ? `<div class="card"><h2>📝 Wishlists (${withWishlist} of ${participants.length})</h2>
 <p class="muted">Each Santa gets their recipient's wishlist in the email, plus a private link that always shows the latest version. Friends write their own through that link. You only see who has written one, not what's in it.</p>
@@ -247,8 +258,8 @@ ${addForm}</div>`;
         .map(
           (p) =>
             `<tr><td>${e(p.name)}</td><td style="text-align:right">${
-              p.wishlist || p.image_count
-                ? `<span class="badge ok">Written${p.image_count ? ` · ${p.image_count} 📸` : ""}</span>`
+              p.wishlist || p.item_count
+                ? `<span class="badge ok">Written${p.item_count ? ` · ${p.item_count} item${p.item_count === 1 ? "" : "s"}` : ""}</span>`
                 : '<span class="badge">Not yet</span>'
             }</td></tr>`,
         )
@@ -304,79 +315,125 @@ export function notFoundPage(message) {
   return layout("Not found", `<div class="card hero"><div class="tree">🎄</div><p>${e(message)}</p></div>`);
 }
 
-const gallery = (ids, deleteBase) =>
-  ids.length
-    ? `<div class="gallery">${ids
-        .map(
-          (id) => `<figure><a href="/img/${e(id)}" target="_blank" rel="noopener noreferrer"><img src="/img/${e(id)}" alt="Wishlist photo" loading="lazy"></a>${
-            deleteBase
-              ? `<form method="post" action="${deleteBase}/${e(id)}/delete"><button class="danger" title="Remove photo">✕</button></form>`
-              : ""
-          }</figure>`,
-        )
-        .join("")}</div>`
-    : "";
-
-// Shrinks photos in the browser (max 1280px, JPEG) so uploads stay small, then posts them.
-const UPLOAD_SCRIPT = `<script>
-document.getElementById("upload").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  const form = ev.target, input = form.querySelector("input[type=file]"), btn = form.querySelector("button");
-  if (!input.files.length) return;
-  btn.disabled = true; btn.textContent = "Uploading...";
-  const data = new FormData();
-  for (const file of input.files) {
-    try {
-      const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
-      const scale = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
-      const c = document.createElement("canvas");
-      c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
-      c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
-      const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.82));
-      data.append("images", blob, "photo.jpg");
-    } catch { data.append("images", file); }
+function host(u) {
+  try {
+    return new URL(u).hostname.replace(/^www\./, "");
+  } catch {
+    return "link";
   }
-  const res = await fetch(form.action, { method: "POST", body: data });
-  location.href = res.url;
+}
+
+function itemCard(item, editBase) {
+  const photo = item.image_id
+    ? `<a class="photo" href="/img/${e(item.image_id)}" target="_blank" rel="noopener noreferrer"><img src="/img/${e(item.image_id)}" alt="" loading="lazy"></a>`
+    : `<div class="photo">🎁</div>`;
+  const link = item.url
+    ? `<a class="link" href="${e(item.url)}" target="_blank" rel="noopener noreferrer">🔗 ${e(host(item.url))} ↗</a>`
+    : "";
+  const edit = editBase
+    ? `<details><summary class="muted">✏️ Edit</summary>
+<form class="item-form" method="post" action="${editBase}/${e(item.id)}" enctype="multipart/form-data">
+  <textarea name="description" maxlength="500" placeholder="What is it?">${e(item.description)}</textarea>
+  <input name="url" maxlength="1000" placeholder="Link to the product (optional)" value="${e(item.url)}">
+  ${photoPicker(item.image_id ? "Replace photo" : "Add a photo")}
+  ${item.image_id ? `<label class="check"><input type="checkbox" name="remove_photo" value="1"> Remove photo</label>` : ""}
+  <div class="actions"><button class="small">Save</button></div>
+</form>
+<form method="post" action="${editBase}/${e(item.id)}/delete" style="margin-top:8px" onsubmit="return confirm('Remove this item?')"><button class="small danger">Remove item</button></form>
+</details>`
+    : "";
+  return `<div class="item">${photo}<div class="body"><p class="desc">${e(item.description)}</p>${link}${edit}</div></div>`;
+}
+
+const photoPicker = (label) =>
+  `<label class="dropzone"><input type="file" name="photo" accept="image/*"><span>📷 <b>${label}</b></span></label>`;
+
+// Shows a preview of the chosen photo, shrinks it in the browser (max 1280px, JPEG), then posts the form.
+const ITEM_SCRIPT = `<script>
+document.querySelectorAll(".dropzone input").forEach((input) => {
+  input.addEventListener("change", () => {
+    const span = input.parentElement.querySelector("span");
+    const file = input.files[0];
+    if (!file) return;
+    span.innerHTML = "";
+    const img = new Image(); img.src = URL.createObjectURL(file); span.append(img, " Change photo");
+  });
+});
+async function shrink(file) {
+  const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+  const scale = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  return new Promise((r) => c.toBlob(r, "image/jpeg", 0.82));
+}
+document.querySelectorAll("form.item-form").forEach((form) => {
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    form.classList.add("busy");
+    const data = new FormData(form);
+    const file = form.querySelector("input[type=file]").files[0];
+    if (file) {
+      try { data.set("photo", await shrink(file), "photo.jpg"); } catch {}
+    }
+    try {
+      const res = await fetch(form.action, { method: "POST", body: data });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      location.href = res.url;
+    } catch (err) {
+      form.classList.remove("busy");
+      alert("Saving failed (" + err.message + "). Please try again.");
+    }
+  });
 });
 </script>`;
 
-export function wishlistPage(event, me, recipient, url, { maxImages }) {
+export function wishlistPage(event, me, recipient, url, { maxItems }) {
   const self = `/w/${e(me.token)}`;
   const santa = recipient
     ? `<div class="card"><h2>🎁 You're the Secret Santa for ${e(recipient.name)}</h2>
+${event.budget ? `<p style="margin:0 0 6px"><b>Budget:</b> ${e(event.budget)}</p>` : ""}
+${event.exchange_date ? `<p style="margin:0 0 6px"><b>Gift exchange:</b> ${e(event.exchange_date)}</p>` : ""}
 ${
-  recipient.wishlist
-    ? `<p class="muted">${e(recipient.name)}'s wishlist:</p><div class="wish">${linkify(recipient.wishlist)}</div>`
-    : recipient.images.length
-      ? ""
-      : `<p class="muted">${e(recipient.name)} hasn't written a wishlist yet. Check back later.</p>`
+  recipient.items.length || recipient.wishlist
+    ? `${recipient.items.length ? `<div class="items">${recipient.items.map((i) => itemCard(i)).join("")}</div>` : ""}
+${recipient.wishlist ? `<p class="muted" style="margin:16px 0 6px">Notes from ${e(recipient.name)}:</p><div class="wish">${linkify(recipient.wishlist)}</div>` : ""}`
+    : `<p class="muted">${e(recipient.name)} hasn't added anything to their wishlist yet. Check back later.</p>`
 }
-${gallery(recipient.images)}
-${event.budget ? `<p><b>Budget:</b> ${e(event.budget)}</p>` : ""}
-${event.exchange_date ? `<p><b>Gift exchange:</b> ${e(event.exchange_date)}</p>` : ""}
 </div>`
-    : `<div class="card"><h2>🎲 Names aren't drawn yet</h2><p class="muted">You'll get an email when the organizer draws names. Meanwhile, write your wishlist below.</p></div>`;
+    : `<div class="card"><h2>🎲 Names aren't drawn yet</h2><p class="muted">You'll get an email when the organizer draws names. Meanwhile, fill in your wishlist below.</p></div>`;
+
+  const addForm =
+    me.items.length < maxItems
+      ? `<form class="item-form card" method="post" action="${self}/items" enctype="multipart/form-data" style="background:#fffdf6">
+<h2>➕ Add an item</h2>
+<div class="row" style="align-items:stretch">
+  <div style="flex:2;min-width:240px;display:flex;flex-direction:column;gap:10px">
+    <div><label>What would you like?</label><textarea name="description" maxlength="500" placeholder="For example: a warm wool scarf, blue or grey"></textarea></div>
+    <div><label>Link to the product (optional)</label><input name="url" maxlength="1000" placeholder="https://..."></div>
+  </div>
+  <div style="flex:1;min-width:200px;display:flex;flex-direction:column"><label>Photo (optional)</label>${photoPicker("Choose a photo")}</div>
+</div>
+<p style="margin-bottom:0"><button>Add to my wishlist</button></p>
+</form>`
+      : `<div class="card"><p class="muted">You've reached ${maxItems} items. Remove one to add another.</p></div>`;
 
   return layout(
     `${event.name} · Secret Santa`,
     `${flash(url)}<h1 class="page-title">Hi ${e(me.name)}! 🎄</h1>
 <p style="color:#cfd9ea;margin-top:-8px">${e(event.name)}</p>
 ${santa}
-<div class="card"><h2>📝 My wishlist</h2>
-<p class="muted">Your Secret Santa will see this. Ideas, sizes, links, or things you'd rather not get. You can change it any time.</p>
+<div class="card"><h2>📝 My wishlist (${me.items.length} of ${maxItems})</h2>
+<p class="muted">Your Secret Santa will see these items. You can change them any time.</p>
+${me.items.length ? `<div class="items">${me.items.map((i) => itemCard(i, `${self}/items`)).join("")}</div>` : `<p class="muted">Nothing here yet. Add your first item below.</p>`}
+</div>
+${addForm}
+<div class="card"><h2>💬 Notes for my Santa</h2>
+<p class="muted">Anything else: sizes, favourite colours, things you'd rather not get.</p>
 <form method="post" action="${self}">
-<textarea name="wishlist" maxlength="2000" style="min-height:140px" placeholder="For example: a warm scarf (blue or grey), a book by Haruki Murakami, https://...">${e(me.wishlist)}</textarea>
-<p><button>Save my wishlist</button></p></form>
-<h2 style="margin-top:22px">📸 Photos (${me.images.length} of ${maxImages})</h2>
-<p class="muted">Add pictures of things you'd like, for example a screenshot from a shop.</p>
-${gallery(me.images, `${self}/images`)}
-${
-  me.images.length < maxImages
-    ? `<form id="upload" method="post" action="${self}/images" enctype="multipart/form-data" style="margin-top:14px">
-<div class="row"><div><input type="file" name="images" accept="image/*" multiple required></div><div style="flex:0"><button class="secondary">Add photos</button></div></div></form>${UPLOAD_SCRIPT}`
-    : ""
-}</div>
-<p style="color:#8fa3c4;text-align:center;font-size:.85rem">🔒 This page is private to you. Don't share the link.</p>`,
+<textarea name="wishlist" maxlength="2000" placeholder="For example: clothes size M, I love green, no sweets please">${e(me.wishlist)}</textarea>
+<p style="margin-bottom:0"><button class="secondary">Save notes</button></p></form></div>
+<p style="color:#8fa3c4;text-align:center;font-size:.85rem">🔒 This page is private to you. Don't share the link.</p>
+${ITEM_SCRIPT}`,
   );
 }

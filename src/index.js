@@ -20,7 +20,8 @@ function redirect(path, flash) {
 const newId = () => crypto.randomUUID();
 const newToken = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 const WISHLIST_MAX = 2000;
-const MAX_IMAGES = 5;
+const MAX_ITEMS = 10;
+const ITEM_TEXT_MAX = 500;
 const MAX_IMAGE_BYTES = 1_000_000;
 
 export default {
@@ -101,7 +102,7 @@ async function eventRoutes(request, env, user, event, sub, url) {
     const [{ results: participants }, { results: pairs }] = await Promise.all([
       db
         .prepare(
-          `SELECT p.*, (SELECT COUNT(*) FROM wishlist_images i WHERE i.participant_id = p.id) AS image_count
+          `SELECT p.*, (SELECT COUNT(*) FROM wishlist_items i WHERE i.participant_id = p.id) AS item_count
            FROM participants p WHERE p.event_id = ? ORDER BY p.created_at, p.name`,
         )
         .bind(event.id)
@@ -211,6 +212,7 @@ async function eventRoutes(request, env, user, event, sub, url) {
     case "/delete": {
       await db.batch([
         db.prepare("DELETE FROM pairs WHERE event_id = ?").bind(event.id),
+        db.prepare("DELETE FROM wishlist_items WHERE event_id = ?").bind(event.id),
         db.prepare("DELETE FROM wishlist_images WHERE event_id = ?").bind(event.id),
         db.prepare("DELETE FROM participants WHERE event_id = ?").bind(event.id),
         db.prepare("DELETE FROM events WHERE id = ?").bind(event.id),
@@ -226,6 +228,7 @@ async function eventRoutes(request, env, user, event, sub, url) {
       if (event.drawn_at) return drawnGuard();
       await db.batch([
         db.prepare("DELETE FROM pairs WHERE event_id = ?1 AND (a_id = ?2 OR b_id = ?2)").bind(event.id, pid),
+        db.prepare("DELETE FROM wishlist_items WHERE event_id = ? AND participant_id = ?").bind(event.id, pid),
         db.prepare("DELETE FROM wishlist_images WHERE event_id = ? AND participant_id = ?").bind(event.id, pid),
         db.prepare("DELETE FROM participants WHERE event_id = ? AND id = ?").bind(event.id, pid),
       ]);
@@ -287,9 +290,14 @@ async function sendEmails(env, event, origin, extraWhere = "", extraBinds = []) 
     .bind(event.id, ...extraBinds)
     .all();
   const { results: all } = await db.prepare("SELECT id, name, wishlist FROM participants WHERE event_id = ?").bind(event.id).all();
-  const { results: imgs } = await db.prepare("SELECT id, participant_id FROM wishlist_images WHERE event_id = ? ORDER BY created_at").bind(event.id).all();
-  const names = new Map(all.map((p) => [p.id, { ...p, images: [] }]));
-  for (const i of imgs) names.get(i.participant_id)?.images.push(`${origin}/img/${i.id}`);
+  const { results: items } = await db
+    .prepare("SELECT participant_id, description, url, image_id FROM wishlist_items WHERE event_id = ? ORDER BY created_at")
+    .bind(event.id)
+    .all();
+  const names = new Map(all.map((p) => [p.id, { ...p, items: [] }]));
+  for (const i of items) {
+    names.get(i.participant_id)?.items.push({ ...i, image: i.image_id ? `${origin}/img/${i.image_id}` : null });
+  }
 
   const transport = createTransport(env);
   const from = env.MAIL_FROM || env.SMTP_USER;
@@ -336,48 +344,123 @@ async function wishlistRoute(request, env, token, sub, url) {
   if (request.method === "POST" && sub === "") {
     const form = isForm ? await request.formData() : new FormData();
     await db.prepare("UPDATE participants SET wishlist = ? WHERE id = ?").bind(str(form, "wishlist", WISHLIST_MAX), me.id).run();
-    return redirect(self, { ok: "Your wishlist is saved. 🎁" });
+    return redirect(self, { ok: "Your notes are saved. 🎁" });
   }
 
-  if (request.method === "POST" && sub === "/images") {
+  if (request.method === "POST" && sub === "/items") {
     const form = isForm ? await request.formData() : new FormData();
-    const files = form.getAll("images").filter((f) => typeof f === "object" && f.size > 0);
-    const { count } = await db.prepare("SELECT COUNT(*) AS count FROM wishlist_images WHERE participant_id = ?").bind(me.id).first();
-    if (!files.length) return redirect(self, { err: "Choose at least one photo." });
-    if (count + files.length > MAX_IMAGES) return redirect(self, { err: `You can add up to ${MAX_IMAGES} photos.` });
-    const inserts = [];
-    for (const file of files) {
-      if (file.size > MAX_IMAGE_BYTES) return redirect(self, { err: "That photo is too large (max 1 MB)." });
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const mime = imageType(bytes);
-      if (!mime) return redirect(self, { err: "Only JPEG, PNG, WebP or GIF photos are allowed." });
-      inserts.push(
+    const { count } = await db.prepare("SELECT COUNT(*) AS count FROM wishlist_items WHERE participant_id = ?").bind(me.id).first();
+    if (count >= MAX_ITEMS) return redirect(self, { err: `You can add up to ${MAX_ITEMS} items.` });
+    const item = await readItem(form);
+    if (item.error) return redirect(self, { err: item.error });
+    if (!item.description && !item.url && !item.photo) {
+      return redirect(self, { err: "Add a description, a link or a photo." });
+    }
+    const imageId = item.photo ? newToken() : null;
+    const stmts = [];
+    if (item.photo) {
+      stmts.push(
         db
           .prepare("INSERT INTO wishlist_images (id, event_id, participant_id, mime, data) VALUES (?, ?, ?, ?, ?)")
-          .bind(newToken(), me.event_id, me.id, mime, bytes),
+          .bind(imageId, me.event_id, me.id, item.photo.mime, item.photo.bytes),
       );
     }
-    await db.batch(inserts);
-    return redirect(self, { ok: files.length === 1 ? "Photo added. 📸" : `${files.length} photos added. 📸` });
+    stmts.push(
+      db
+        .prepare("INSERT INTO wishlist_items (id, event_id, participant_id, description, url, image_id) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(newToken(), me.event_id, me.id, item.description || "", item.url, imageId),
+    );
+    await db.batch(stmts);
+    return redirect(self, { ok: "Item added to your wishlist. 🎁" });
   }
 
-  const del = sub.match(/^\/images\/([0-9a-f]{32})\/delete$/);
-  if (request.method === "POST" && del) {
-    await db.prepare("DELETE FROM wishlist_images WHERE id = ? AND participant_id = ?").bind(del[1], me.id).run();
-    return redirect(self, { ok: "Photo removed." });
+  const im = sub.match(/^\/items\/([0-9a-f]{32})(\/delete)?$/);
+  if (request.method === "POST" && im) {
+    const existing = await db
+      .prepare("SELECT * FROM wishlist_items WHERE id = ? AND participant_id = ?")
+      .bind(im[1], me.id)
+      .first();
+    if (!existing) return redirect(self, { err: "That item doesn't exist anymore." });
+    const dropImage = existing.image_id
+      ? [db.prepare("DELETE FROM wishlist_images WHERE id = ? AND participant_id = ?").bind(existing.image_id, me.id)]
+      : [];
+
+    if (im[2]) {
+      await db.batch([...dropImage, db.prepare("DELETE FROM wishlist_items WHERE id = ?").bind(existing.id)]);
+      return redirect(self, { ok: "Item removed." });
+    }
+
+    const form = isForm ? await request.formData() : new FormData();
+    const item = await readItem(form);
+    if (item.error) return redirect(self, { err: item.error });
+    let imageId = existing.image_id;
+    const stmts = [];
+    if (item.photo || form.get("remove_photo")) {
+      stmts.push(...dropImage);
+      imageId = null;
+    }
+    if (item.photo) {
+      imageId = newToken();
+      stmts.push(
+        db
+          .prepare("INSERT INTO wishlist_images (id, event_id, participant_id, mime, data) VALUES (?, ?, ?, ?, ?)")
+          .bind(imageId, me.event_id, me.id, item.photo.mime, item.photo.bytes),
+      );
+    }
+    if (!item.description && !item.url && !imageId) {
+      return redirect(self, { err: "An item needs a description, a link or a photo." });
+    }
+    stmts.push(
+      db
+        .prepare("UPDATE wishlist_items SET description = ?, url = ?, image_id = ? WHERE id = ?")
+        .bind(item.description || "", item.url, imageId, existing.id),
+    );
+    await db.batch(stmts);
+    return redirect(self, { ok: "Item updated." });
   }
 
   if (sub !== "") return html(notFoundPage("Page not found."), 404);
 
-  const imageIds = async (pid) =>
-    (await db.prepare("SELECT id FROM wishlist_images WHERE participant_id = ? ORDER BY created_at").bind(pid).all()).results.map((r) => r.id);
-  me.images = await imageIds(me.id);
+  const itemsOf = async (pid) =>
+    (
+      await db
+        .prepare("SELECT id, description, url, image_id FROM wishlist_items WHERE participant_id = ? ORDER BY created_at")
+        .bind(pid)
+        .all()
+    ).results;
+  me.items = await itemsOf(me.id);
   let recipient = null;
   if (event.drawn_at && me.assigned_to) {
     recipient = await db.prepare("SELECT id, name, wishlist FROM participants WHERE id = ?").bind(me.assigned_to).first();
-    recipient.images = await imageIds(recipient.id);
+    recipient.items = await itemsOf(recipient.id);
   }
-  return html(wishlistPage(event, me, recipient, url, { maxImages: MAX_IMAGES }));
+  return html(wishlistPage(event, me, recipient, url, { maxItems: MAX_ITEMS }));
+}
+
+/** Reads and validates the description, link and photo of a wishlist item form. */
+async function readItem(form) {
+  const description = str(form, "description", ITEM_TEXT_MAX);
+  let link = str(form, "url", 1000);
+  if (link) {
+    if (!/^https?:\/\//i.test(link)) link = `https://${link}`;
+    try {
+      const u = new URL(link);
+      if (!["http:", "https:"].includes(u.protocol) || !u.hostname.includes(".")) throw new Error();
+      link = u.toString();
+    } catch {
+      return { error: "That link doesn't look right. Paste the full product address." };
+    }
+  }
+  let photo = null;
+  const file = form.get("photo");
+  if (file && typeof file === "object" && file.size > 0) {
+    if (file.size > MAX_IMAGE_BYTES) return { error: "That photo is too large (max 1 MB)." };
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const mime = imageType(bytes);
+    if (!mime) return { error: "Only JPEG, PNG, WebP or GIF photos are allowed." };
+    photo = { bytes, mime };
+  }
+  return { description, url: link, photo };
 }
 
 // Image ids are unguessable, so only people with a link to a page that shows them can load them.
