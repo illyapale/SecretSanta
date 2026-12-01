@@ -1,0 +1,17 @@
+name = "secret-santa"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+# nodejs_compat gives Nodemailer the node:net / node:tls sockets it needs for SMTP.
+compatibility_flags = ["nodejs_compat"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "secret-santa"
+# Replace with the id printed by `npx wrangler d1 create secret-santa`.
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[vars]
+# Optional: comma-separated Google emails allowed to organize draws.
+# Leave empty to let any Google account sign in.
+ALLOWED_ORGANIZERS = ""
