@@ -8,7 +8,7 @@ compatibility_flags = ["nodejs_compat"]
 binding = "DB"
 database_name = "secret-santa"
 # Replace with the id printed by `npx wrangler d1 create secret-santa`.
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "36e42f71-a935-42cc-8406-2ba0365330a5"
 migrations_dir = "migrations"
 
 [vars]
