@@ -9,8 +9,8 @@ It runs entirely on Cloudflare's free tier: one **Worker** serves the pages, **D
 - Google sign-in for organizers (optionally limited to an allow-list of emails).
 - Multiple events per organizer, each with a budget, gift exchange date and a message included in the email.
 - **Couples:** mark two people as a couple and they will never draw each other.
-- **Gender matching (optional):** boys give to boys and girls give to girls.
-- Clear errors when a draw is impossible, for example "only one boy", "gender is missing for Carol", or "Alice has nobody they are allowed to give a gift to".
+- **Gender matching (optional):** males give to males and females give to females.
+- Clear errors when a draw is impossible, for example "only one male participant", "gender is missing for Carol", or "Alice has nobody they are allowed to give a gift to".
 - Per-person email status, resend to one person, retry failed emails, reset the draw.
 
 ## How Nodemailer runs on Cloudflare

@@ -37,7 +37,7 @@ export function draw(participants, { pairs = [], matchByGender = false, random =
       const p = participants[i];
       const reasons = [];
       if (partnerOf.has(p.id)) reasons.push("they can't draw their partner");
-      if (matchByGender) reasons.push(`they can only give to another ${p.gender === "male" ? "boy" : "girl"}`);
+      if (matchByGender) reasons.push(`they can only give to another ${p.gender} participant`);
       throw new DrawError(
         `${p.name} has nobody they are allowed to give a gift to` +
           (reasons.length ? ` (${reasons.join(" and ")}).` : ".") +
@@ -106,7 +106,7 @@ function validate(participants, pairs, matchByGender) {
       const count = participants.filter((p) => p.gender === g).length;
       if (count === 1) {
         throw new DrawError(
-          `Gender matching is on, but there is only one ${g === "male" ? "boy" : "girl"}, so they have nobody to give to. Add another or turn gender matching off.`,
+          `Gender matching is on, but there is only one ${g} participant, so they have nobody to give to. Add another or turn gender matching off.`,
         );
       }
     }

@@ -29,18 +29,28 @@ export function assignmentEmail(event, giver, receiver, from) {
   if (event.budget) lines.push(`Budget: ${event.budget}`);
   if (event.exchange_date) lines.push(`Gift exchange: ${event.exchange_date}`);
   if (event.message) lines.push("", event.message);
-  lines.push("", "Keep it secret! 🎅");
+  lines.push("", "Keep it secret, and Happy New Year! 🎅❄️");
 
   const text = lines.join("\n");
-  const html = `<div style="font-family:system-ui,sans-serif;max-width:480px;margin:auto;padding:24px;border-radius:12px;background:#fff7f0">
-  <h2 style="color:#b91c1c;margin-top:0">🎁 ${escapeHtml(event.name)}</h2>
-  <p>Hi ${escapeHtml(giver.name)},</p>
-  <p>The names have been drawn. You are the Secret Santa for:</p>
-  <p style="font-size:24px;font-weight:bold;color:#166534">${escapeHtml(receiver.name)}</p>
-  ${event.budget ? `<p><b>Budget:</b> ${escapeHtml(event.budget)}</p>` : ""}
-  ${event.exchange_date ? `<p><b>Gift exchange:</b> ${escapeHtml(event.exchange_date)}</p>` : ""}
-  ${event.message ? `<p style="white-space:pre-wrap">${escapeHtml(event.message)}</p>` : ""}
-  <p>Keep it secret! 🎅</p>
+  const row = (label, value) =>
+    value ? `<p style="margin:6px 0;color:#1d2433"><b>${label}:</b> ${escapeHtml(value)}</p>` : "";
+  const html = `<div style="background:#0b1a33;padding:28px 12px;font-family:Nunito,Segoe UI,Arial,sans-serif">
+  <div style="max-width:480px;margin:auto;background:#ffffff;border-radius:16px;overflow:hidden;border-top:6px solid #c62828">
+    <div style="background:#13284d;color:#f4c95d;text-align:center;padding:22px 16px">
+      <div style="font-size:40px;line-height:1">🎄</div>
+      <div style="font-size:24px;font-weight:800;margin-top:6px">${escapeHtml(event.name)}</div>
+      <div style="color:#cfd9ea;font-size:13px;letter-spacing:2px;text-transform:uppercase;margin-top:4px">New Year Secret Santa</div>
+    </div>
+    <div style="padding:22px 24px;color:#1d2433">
+      <p>Hi ${escapeHtml(giver.name)},</p>
+      <p>The names have been drawn ✨ You are the Secret Santa for:</p>
+      <p style="font-size:26px;font-weight:800;color:#1b6b3a;text-align:center;background:#f3faf5;border:2px dashed #b9d7c3;border-radius:12px;padding:14px;margin:18px 0">🎁 ${escapeHtml(receiver.name)}</p>
+      ${row("Budget", event.budget)}
+      ${row("Gift exchange", event.exchange_date)}
+      ${event.message ? `<p style="white-space:pre-wrap;background:#fff8e6;border-radius:10px;padding:12px">${escapeHtml(event.message)}</p>` : ""}
+      <p style="margin-top:20px">Keep it secret, and Happy New Year! 🎅❄️</p>
+    </div>
+  </div>
 </div>`;
 
   return {

@@ -33,7 +33,7 @@ test("couples never draw each other", () => {
   for (let i = 0; i < 200; i++) assertValid(ps, draw(ps, { pairs }), { pairs });
 });
 
-test("gender matching keeps boys with boys and girls with girls", () => {
+test("gender matching keeps males with males and females with females", () => {
   const ps = people("a:m b:m c:m d:f e:f f:f g:f");
   for (let i = 0; i < 200; i++) assertValid(ps, draw(ps, { matchByGender: true }), { matchByGender: true });
 });
@@ -62,7 +62,7 @@ test("couple in a group of three is impossible", () => {
 });
 
 test("only one person of a gender", () => {
-  assert.throws(() => draw(people("a:m b:f c:f d:f"), { matchByGender: true }), /only one boy/);
+  assert.throws(() => draw(people("a:m b:f c:f d:f"), { matchByGender: true }), /only one male participant/);
 });
 
 test("missing gender when gender matching is on", () => {
@@ -72,7 +72,7 @@ test("missing gender when gender matching is on", () => {
 test("two people of a gender who are a couple", () => {
   assert.throws(
     () => draw(people("a:m b:m c:f d:f e:f"), { matchByGender: true, pairs: [["a", "b"]] }),
-    /a has nobody they are allowed to give a gift to \(they can't draw their partner and they can only give to another boy\)/,
+    /a has nobody they are allowed to give a gift to \(they can't draw their partner and they can only give to another male participant\)/,
   );
 });
 
